@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { complete } from "@/lib/groq";
-import { mainAssistantPrompt, triageInstruction } from "@/lib/prompts";
+import { mainAssistantPrompt, replyReminder, triageInstruction } from "@/lib/prompts";
 import { buildContext } from "@/lib/rag";
 import { DEFAULT_LANGUAGE, LANGUAGES } from "@/lib/languages";
 import type { ChatMessage, LanguageCode, RiskBand } from "@/lib/types";
@@ -9,11 +9,20 @@ import type { ChatMessage, LanguageCode, RiskBand } from "@/lib/types";
 // Main conversational turn. The GROQ_API_KEY is read server-side only.
 export async function POST(request: Request) {
   try {
-    const { messages, language, riskBand, redFlags } = (await request.json()) as {
+    const {
+      messages,
+      language,
+      riskBand,
+      redFlags,
+      situationType,
+      interrupted,
+    } = (await request.json()) as {
       messages: ChatMessage[];
       language?: LanguageCode;
       riskBand?: RiskBand;
       redFlags?: string[];
+      situationType?: string;
+      interrupted?: boolean;
     };
 
     const lang =
@@ -31,7 +40,11 @@ export async function POST(request: Request) {
       .slice(-2)
       .map((m) => m.content)
       .join(" ");
-    const context = buildContext(recentUser, 3);
+    // Retrieval matches English keywords, so add the situation already understood;
+    // that keeps Hindi, Arabic, Bengali and Spanish conversations grounded too.
+    const topic =
+      situationType && situationType !== "Unknown" ? situationType : "";
+    const context = buildContext(`${recentUser} ${topic}`, 2);
     const grounding: ChatMessage[] = context
       ? [{ role: "system", content: context }]
       : [];
@@ -41,10 +54,15 @@ export async function POST(request: Request) {
     if (triage) grounding.push({ role: "system", content: triage });
 
     const reply = await complete(
-      [system, ...grounding, ...(messages ?? [])],
+      [
+        system,
+        ...grounding,
+        ...(messages ?? []),
+        { role: "system", content: replyReminder(lang, interrupted) },
+      ],
       {
-        temperature: 0.7,
-        maxTokens: 500,
+        temperature: 0.6,
+        maxTokens: 300,
       }
     );
 

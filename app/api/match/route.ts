@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { complete, extractJson } from "@/lib/groq";
+import { complete, extractJson, GROQ_JSON_MODEL } from "@/lib/groq";
 import { matcherPrompt } from "@/lib/prompts";
 import type { Match } from "@/lib/types";
 import authorities from "@/data/authorities.json";
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
           ),
         },
       ],
-      { temperature: 0.2, maxTokens: 400 }
+      { model: GROQ_JSON_MODEL, temperature: 0.2, maxTokens: 400 }
     );
 
     const matches = extractJson<Match[]>(raw, []);

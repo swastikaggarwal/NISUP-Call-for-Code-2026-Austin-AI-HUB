@@ -41,9 +41,8 @@ export default function AssistantPage() {
   const [anonymous, setAnonymous] = useState(true);
   const [noteSaved, setNoteSaved] = useState<string | null>(null); // note ref id
 
-  const { listening, interim, supported, start, stop } = useSpeechRecognition(
-    language.speechLocale
-  );
+  const { listening, interim, supported, start, guard, stop, cancel } =
+    useSpeechRecognition(language.speechLocale);
   // Hands-free (Siri-like) conversation: after NISUP speaks, it listens again.
   const [handsFree, setHandsFree] = useState(true);
   const kickedOff = useRef(false);
@@ -55,6 +54,19 @@ export default function AssistantPage() {
   const supportedRef = useRef(false);
   const sheetsOpenRef = useRef(false);
   const beginListeningRef = useRef<(() => void) | null>(null);
+
+  // Turn-taking. Bumping turnRef drops any reply still on its way, so NISUP
+  // never answers over someone who has started talking again.
+  const turnRef = useRef(0);
+  const spokenRef = useRef(""); // what NISUP is saying aloud right now
+  const interruptedRef = useRef(false);
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  const runTurnRef = useRef<((text: string, byVoice?: boolean) => void) | null>(
+    null
+  );
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     handsFreeRef.current = handsFree;
@@ -68,7 +80,8 @@ export default function AssistantPage() {
   useEffect(() => {
     sheetsOpenRef.current =
       showEvidence || showMenu || showReport || shareAs !== null;
-  }, [showEvidence, showMenu, showReport, shareAs]);
+    if (sheetsOpenRef.current) cancel(true);
+  }, [showEvidence, showMenu, showReport, shareAs, cancel]);
 
   // Latest understood case (ref so runTurn can read it without stale closure).
   const extractedRef = useRef<Omit<CaseRecord, "id"> | null>(null);
@@ -100,33 +113,73 @@ export default function AssistantPage() {
         return;
       }
       setOrbState("speaking");
+      spokenRef.current = text;
       speak(text, language.speechLocale, {
         onEnd: () => {
+          spokenRef.current = "";
+          cancel(true);
           setOrbState("idle");
           if (autoListen) maybeAutoListen();
         },
       });
     },
-    [readAloud, language.speechLocale, maybeAutoListen]
+    [readAloud, language.speechLocale, maybeAutoListen, cancel]
   );
 
+  // Stop talking (and forget any pending reply) because the user wants to speak.
+  const yieldToUser = useCallback(() => {
+    turnRef.current++;
+    if (spokenRef.current) interruptedRef.current = true;
+    spokenRef.current = "";
+    stopSpeaking();
+    setOrbState("listening");
+  }, []);
+
   const runTurn = useCallback(
-    async (visibleUser: string) => {
+    async (visibleUser: string, byVoice = false) => {
+      const turn = ++turnRef.current;
+      const interrupted = interruptedRef.current;
+      interruptedRef.current = false;
+      spokenRef.current = "";
+      stopSpeaking();
+      cancel();
+
+      const previous = messagesRef.current;
       const userMsg: ChatMessage = { role: "user", content: visibleUser };
-      const history: ChatMessage[] = [...messages, userMsg];
+      const history: ChatMessage[] = [...previous, userMsg];
+      messagesRef.current = history;
       addMessage(userMsg);
+
+      // Keep an ear open while thinking and speaking, so they can add more or
+      // cut in just by talking. Only after they have chosen to use the mic.
+      if (byVoice && handsFreeRef.current) {
+        guard((text) => runTurnRef.current?.(text, true), {
+          spoken: () => spokenRef.current,
+          onInterrupt: yieldToUser,
+        });
+      }
 
       // Does the user want to file? Either a direct request, OR an agreement
       // right after NISUP offered to report. Opens the report flow (→ Case ID).
-      const lastAsst = [...messages].reverse().find((m) => m.role === "assistant");
+      const lastAsst = [...previous].reverse().find((m) => m.role === "assistant");
       const wasOffered = lastAsst
         ? /(report|complaint|authorit|file|track)/i.test(lastAsst.content)
         : false;
+      // "Please don't report it" must never open the report screen.
+      const refused =
+        /\b(don'?t|do not|never|not|without)\s+(\w+\s+){0,3}(report|file|lodge|register|submit|send|tell)/i.test(
+          visibleUser.replace(/’/g, "'")
+        );
       const explicitReportRequest =
+        !refused &&
         /\b(report (it|this|the|my|a)|file (it|a|the|this|my)|make (a|the) report|lodge (a )?complaint|register (a|the|my) case|please report|please file|report my case|file my case)\b/i.test(
           visibleUser
         );
+      // A short, clear yes. "ok" inside a longer story is not consent.
       const affirmed =
+        !refused &&
+        visibleUser.trim().split(/\s+/).length <= 7 &&
+        !/\b(no|not|don['’]?t|wait|later|stop)\b/i.test(visibleUser) &&
         /\b(yes|yeah|yep|yup|ok|okay|sure|please|go ahead|do it|yes please|please do|report it|file it|submit|send it|lodge)\b/i.test(
           visibleUser
         );
@@ -135,7 +188,11 @@ export default function AssistantPage() {
       const reply = await sendChat(history, language.code, {
         riskBand: extractedRef.current?.riskBand,
         redFlags: extractedRef.current?.redFlags,
+        situationType: extractedRef.current?.situationType,
+        interrupted,
       });
+      if (turn !== turnRef.current) return; // they kept talking: drop this reply
+      messagesRef.current = [...history, { role: "assistant", content: reply }];
       addMessage({ role: "assistant", content: reply });
       speakReply(reply);
 
@@ -148,8 +205,12 @@ export default function AssistantPage() {
       refreshCase([...history, { role: "assistant", content: reply }]);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [messages, language.code, speakReply, addMessage]
+    [language.code, speakReply, addMessage, guard, cancel, yieldToUser]
   );
+
+  useEffect(() => {
+    runTurnRef.current = runTurn;
+  }, [runTurn]);
 
   const refreshCase = useCallback(
     async (history: ChatMessage[]) => {
@@ -220,13 +281,9 @@ export default function AssistantPage() {
       stop();
       return;
     }
-    stopSpeaking(); // barge-in: interrupt NISUP if it's still speaking
-    setOrbState("listening");
-    start((text) => {
-      setOrbState("thinking");
-      runTurn(text);
-    });
-  }, [supported, listening, stop, start, runTurn]);
+    yieldToUser(); // tapping always interrupts NISUP
+    start((text) => runTurnRef.current?.(text, true));
+  }, [supported, listening, stop, start, yieldToUser]);
 
   useEffect(() => {
     beginListeningRef.current = beginListening;
@@ -249,6 +306,11 @@ export default function AssistantPage() {
   // Tapping the NISUP logo starts fresh: clears the conversation + cards and
   // shows the greeting and path chooser again, so users can choose differently.
   const handleReset = () => {
+    turnRef.current++;
+    interruptedRef.current = false;
+    spokenRef.current = "";
+    messagesRef.current = [];
+    cancel();
     stopSpeaking();
     reset();
     setExtracted(null);
@@ -571,7 +633,11 @@ export default function AssistantPage() {
           ) : (
             <input
               value={typed}
-              onChange={(e) => setTyped(e.target.value)}
+              onChange={(e) => {
+                if (spokenRef.current) yieldToUser(); // typing also interrupts
+                if (orbState !== "thinking") setOrbState("idle");
+                setTyped(e.target.value);
+              }}
               onKeyDown={(e) => e.key === "Enter" && handleSendTyped()}
               placeholder={strings.typePlaceholder}
               className="h-12 min-w-0 flex-1 bg-transparent px-4 font-body-md text-on-surface outline-none placeholder:text-on-surface-variant/50"
@@ -613,7 +679,10 @@ export default function AssistantPage() {
         {/* Toggles: conversation (hands-free) + read-aloud */}
         <div className="mt-3 flex justify-center gap-2">
           <button
-            onClick={() => setHandsFree((v) => !v)}
+            onClick={() => {
+              if (handsFree) cancel(true);
+              setHandsFree((v) => !v);
+            }}
             title="When on, NISUP keeps listening after it replies — like a hands-free call."
             className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               handsFree
@@ -628,7 +697,12 @@ export default function AssistantPage() {
           </button>
           <button
             onClick={() => {
-              if (readAloud) stopSpeaking();
+              if (readAloud) {
+                stopSpeaking();
+                spokenRef.current = "";
+                cancel(true);
+                if (orbState === "speaking") setOrbState("idle");
+              }
               setReadAloud((v) => !v);
             }}
             className="flex items-center gap-1.5 rounded-full bg-surface-container px-3 py-1 text-xs font-medium text-on-surface-variant"

@@ -13,7 +13,12 @@ import type {
 export async function sendChat(
   messages: ChatMessage[],
   language: LanguageCode,
-  triage?: { riskBand?: RiskBand; redFlags?: string[] }
+  turn?: {
+    riskBand?: RiskBand;
+    redFlags?: string[];
+    situationType?: string;
+    interrupted?: boolean;
+  }
 ): Promise<string> {
   const res = await fetch("/api/chat", {
     method: "POST",
@@ -21,8 +26,7 @@ export async function sendChat(
     body: JSON.stringify({
       messages,
       language,
-      riskBand: triage?.riskBand,
-      redFlags: triage?.redFlags,
+      ...turn,
     }),
   });
   const data = await res.json();

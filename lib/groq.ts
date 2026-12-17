@@ -4,6 +4,9 @@ import type { ChatMessage } from "./types";
 // Server-only Groq client. The key is read from the environment and is NEVER
 // exposed to the browser — every call here happens inside an API route.
 export const GROQ_MODEL = "openai/gpt-oss-120b";
+// Background JSON work. Groq counts limits per model, so using a second one
+// keeps the conversation's own daily quota free.
+export const GROQ_JSON_MODEL = "openai/gpt-oss-20b";
 
 let client: Groq | null = null;
 
@@ -21,24 +24,29 @@ function getClient(): Groq {
 interface CompletionOptions {
   temperature?: number;
   maxTokens?: number;
+  model?: string;
 }
 
 // Core completion helper. Returns the assistant's text.
 export async function complete(
   messages: ChatMessage[],
-  { temperature = 0.7, maxTokens = 900 }: CompletionOptions = {}
+  { temperature = 0.7, maxTokens = 900, model = GROQ_MODEL }: CompletionOptions = {}
 ): Promise<string> {
   const groq = getClient();
-  const res = await groq.chat.completions.create({
-    model: GROQ_MODEL,
+  const request = {
+    model,
     temperature,
     // gpt-oss is a reasoning model and its reasoning counts toward the token
-    // limit, so keep it low, leave headroom, and never return it to the user.
+    // limit, so leave headroom for it, and never return it to the user.
     max_completion_tokens: maxTokens + 600,
     reasoning_effort: "low",
     include_reasoning: false,
     messages,
-  });
+  } as const;
+  let res = await groq.chat.completions.create(request);
+  // Cut off mid-sentence or empty: try once more rather than speak half a reply.
+  if (res.choices[0]?.finish_reason === "length" || !res.choices[0]?.message?.content)
+    res = await groq.chat.completions.create(request);
   return res.choices[0]?.message?.content?.trim() ?? "";
 }
 

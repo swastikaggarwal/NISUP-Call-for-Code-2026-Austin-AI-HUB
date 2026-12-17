@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { complete, extractJson } from "@/lib/groq";
+import { complete, extractJson, GROQ_JSON_MODEL } from "@/lib/groq";
 import { classificationPrompt } from "@/lib/prompts";
 import { getCases } from "@/lib/store";
 import type { CaseRecord, Classification } from "@/lib/types";
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
 
     const raw = await complete(
       [{ role: "system", content: classificationPrompt(JSON.stringify(lean)) }],
-      { temperature: 0.2, maxTokens: 700 }
+      { model: GROQ_JSON_MODEL, temperature: 0.2, maxTokens: 700 }
     );
 
     const parsed = extractJson<Classification>(raw, groupLocally(cases));
