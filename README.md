@@ -23,7 +23,7 @@
 🎥 **Demo video:** https://www.youtube.com/watch?v=oMYR1PRZMWw <br>
 📦 **Repository:** https://github.com/swastikaggarwal/NISUP-Call-for-Code-2026-Austin-AI-HUB <br>
 🧪 **Try it yourself:** [copy-paste sample cases](docs/SAMPLE-CASES.md) — test every feature in 5 minutes <br>
-🛠️ **Built with:** Next.js 16 · Groq (Llama 3.3 70B) · RAG · Web Speech API · Recharts · Leaflet
+🛠️ **Built with:** Next.js 16 · Groq (GPT-OSS 120B) · RAG · Web Speech API · Recharts · Leaflet
 
 ---
 
@@ -212,7 +212,7 @@ Today, NISUP is a **web platform** — the assistant, case filing, live tracking
 
 | Layer | What it does |
 |---|---|
-| **Groq · Llama 3.3 70B** | The conversational brain — trauma-informed persona, ~1s replies (voice UX needs speed) |
+| **Groq · GPT-OSS 120B** | The conversational brain — trauma-informed persona, ~1s replies (voice UX needs speed) |
 | **RAG retriever** (`lib/rag.ts`) | TF-IDF retrieval over a curated knowledge base of case examples + guidance, injected per turn |
 | **Structured extraction** (`/api/extract`) | Conversation → case record JSON: type, people, contacts, urgency, **risk band + red flags**, authority brief |
 | **Triage steering** | The current risk band feeds back into the system prompt — green concludes, amber clarifies, red offers firmly |

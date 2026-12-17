@@ -3,7 +3,7 @@ import type { ChatMessage } from "./types";
 
 // Server-only Groq client. The key is read from the environment and is NEVER
 // exposed to the browser — every call here happens inside an API route.
-export const GROQ_MODEL = "llama-3.3-70b-versatile";
+export const GROQ_MODEL = "openai/gpt-oss-120b";
 
 let client: Groq | null = null;
 
@@ -32,7 +32,11 @@ export async function complete(
   const res = await groq.chat.completions.create({
     model: GROQ_MODEL,
     temperature,
-    max_tokens: maxTokens,
+    // gpt-oss is a reasoning model and its reasoning counts toward the token
+    // limit, so keep it low, leave headroom, and never return it to the user.
+    max_completion_tokens: maxTokens + 600,
+    reasoning_effort: "low",
+    include_reasoning: false,
     messages,
   });
   return res.choices[0]?.message?.content?.trim() ?? "";
